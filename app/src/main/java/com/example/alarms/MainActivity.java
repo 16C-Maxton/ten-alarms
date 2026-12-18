@@ -25,8 +25,8 @@ public class MainActivity extends Activity {
                 final String label = p + i;
                 h.postDelayed(new Runnable() {
                     public void run() {
-                        Intent d = new Intent(AlarmClock.ACTION_DELETE_ALARM)
-                            .putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_LABEL)
+                        Intent d = new Intent("android.intent.action.DELETE_ALARM")
+                            .putExtra("android.intent.extra.alarm.SEARCH_MODE", "android.label")
                             .putExtra(AlarmClock.EXTRA_MESSAGE, label)
                             .putExtra(AlarmClock.EXTRA_SKIP_UI, true);
                         try { startActivity(d); } catch (Exception e) { }
