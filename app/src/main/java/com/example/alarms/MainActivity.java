@@ -6,9 +6,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.AlarmClock;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -99,23 +101,75 @@ public class MainActivity extends Activity {
             addButton(l, hr + " AM  (" + hr + ":00 to " + (hr + 1) + ":30)", new View.OnClickListener() {
                 public void onClick(View v) {
                     showText("Setting alarms...");
-                    startFromClock(hr);
+                    startFromClock(hr, 0);
                 }
             });
         }
+        l.addView(heading("Start at a custom time:"));
+        final EditText et = new EditText(this);
+        et.setHint("e.g. 6:30, 6:30 pm or 18:30");
+        et.setInputType(InputType.TYPE_CLASS_TEXT);
+        et.setSingleLine(true);
+        et.setGravity(Gravity.CENTER);
+        l.addView(et, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        addButton(l, "Set 10 alarms from this time", new View.OnClickListener() {
+            public void onClick(View v) {
+                int[] hm = parseTime(et.getText().toString());
+                if (hm == null) {
+                    Toast.makeText(MainActivity.this, "Enter a valid time, e.g. 6:30 or 6:30 pm", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                showText("Setting alarms...");
+                startFromClock(hm[0], hm[1]);
+            }
+        });
         ScrollView sv = new ScrollView(this);
         sv.addView(l);
         setContentView(sv);
+    }
+
+    // Accepts 6:30, 6.30, 630, 6:30 pm, 6pm, 18:30. No am/pm = 24-hour clock.
+    private int[] parseTime(String in) {
+        String s = in.toLowerCase().trim();
+        boolean pm = s.contains("pm") || s.contains("p.m");
+        boolean am = s.contains("am") || s.contains("a.m");
+        s = s.replaceAll("[^0-9:.]", "");
+        if (s.isEmpty()) return null;
+        int hour, min;
+        try {
+            String[] parts = s.split("[:.]");
+            if (parts.length == 2) {
+                hour = Integer.parseInt(parts[0]);
+                min = Integer.parseInt(parts[1]);
+            } else if (parts.length == 1) {
+                String d = parts[0];
+                if (d.length() <= 2) { hour = Integer.parseInt(d); min = 0; }
+                else if (d.length() <= 4) {
+                    hour = Integer.parseInt(d.substring(0, d.length() - 2));
+                    min = Integer.parseInt(d.substring(d.length() - 2));
+                } else return null;
+            } else return null;
+        } catch (Exception e) {
+            return null;
+        }
+        if (am || pm) {
+            if (hour < 1 || hour > 12) return null;
+            if (pm && hour < 12) hour += 12;
+            if (am && hour == 12) hour = 0;
+        }
+        if (hour < 0 || hour > 23 || min < 0 || min > 59) return null;
+        return new int[]{hour, min};
     }
 
     private void startFromHours(int hrs) {
         run(System.currentTimeMillis() + hrs * 3600000L);
     }
 
-    private void startFromClock(int hour) {
+    private void startFromClock(int hour, int minute) {
         Calendar c = Calendar.getInstance();
         c.set(Calendar.HOUR_OF_DAY, hour);
-        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.MINUTE, minute);
         c.set(Calendar.SECOND, 0);
         c.set(Calendar.MILLISECOND, 0);
         if (c.getTimeInMillis() <= System.currentTimeMillis()) {
