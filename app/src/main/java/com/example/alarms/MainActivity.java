@@ -2,6 +2,7 @@ package com.example.alarms;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -9,25 +10,37 @@ import android.provider.AlarmClock;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.Calendar;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final long STEP = 400L;
+    private static final int[] COUNTS = {5, 10, 15};
+    private static final int[] GAPS = {5, 10, 15};
+
     private final Handler h = new Handler(Looper.getMainLooper());
+    private SharedPreferences sp;
+    private EditText labelEt;
+    private Spinner countSp;
+    private Spinner gapSp;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        sp = getSharedPreferences("cfg", MODE_PRIVATE);
         int hrs = hoursFromIntent();
         if (hrs > 0) {
             showText("Setting alarms...");
-            startFromHours(hrs);
+            launch("H", hrs, 0, sp.getInt("count", 10), sp.getInt("gap", 10),
+                sp.getString("label", "Alarm"));
         } else {
             buildMenu();
         }
@@ -83,28 +96,101 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
     }
 
+    private Spinner spinner(int[] vals, int current) {
+        String[] items = new String[vals.length];
+        int sel = 0;
+        for (int i = 0; i < vals.length; i++) {
+            items[i] = String.valueOf(vals[i]);
+            if (vals[i] == current) sel = i;
+        }
+        Spinner s = new Spinner(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        s.setAdapter(ad);
+        s.setSelection(sel);
+        return s;
+    }
+
+    private void addRow(LinearLayout l, String text, View v) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(16);
+        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(v, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        l.addView(row, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private String describe(String mode, int a, int b, int count, int gap) {
+        String when = mode.equals("H") ? a + " hours from tap"
+            : String.format(Locale.US, "%02d:%02d", a, b);
+        return count + " alarms, " + gap + " min apart, " + when;
+    }
+
     private void buildMenu() {
         LinearLayout l = root();
+
+        TextView title = new TextView(this);
+        title.setText("Alarm setup");
+        title.setTextSize(26);
+        title.setGravity(Gravity.CENTER);
+        l.addView(title);
+
+        // Repeat last
+        if (sp.contains("mode")) {
+            final String m = sp.getString("mode", "H");
+            final int a = sp.getInt("a", 7);
+            final int bb = sp.getInt("b", 0);
+            final int c = sp.getInt("count", 10);
+            final int g = sp.getInt("gap", 10);
+            final String lab = sp.getString("label", "Alarm");
+            addButton(l, "Repeat last\n" + describe(m, a, bb, c, g), new View.OnClickListener() {
+                public void onClick(View v) {
+                    showText("Setting alarms...");
+                    launch(m, a, bb, c, g, lab);
+                }
+            });
+        }
+
+        // Settings
+        l.addView(heading("Settings"));
+        labelEt = new EditText(this);
+        labelEt.setHint("Label, e.g. Wake up");
+        labelEt.setText(sp.getString("label", "Alarm"));
+        labelEt.setInputType(InputType.TYPE_CLASS_TEXT);
+        labelEt.setSingleLine(true);
+        addRow(l, "Label", labelEt);
+        countSp = spinner(COUNTS, sp.getInt("count", 10));
+        addRow(l, "How many alarms", countSp);
+        gapSp = spinner(GAPS, sp.getInt("gap", 10));
+        addRow(l, "Gap (minutes)", gapSp);
+
+        // Start after
         l.addView(heading("Start after:"));
         int[] hoursOpts = {6, 7, 8};
         for (final int hr : hoursOpts) {
-            addButton(l, hr + " hours  (" + hr + "h to " + (hr + 1) + "h 30m)", new View.OnClickListener() {
+            addButton(l, hr + " hours from now", new View.OnClickListener() {
                 public void onClick(View v) {
-                    showText("Setting alarms...");
-                    startFromHours(hr);
+                    fromUi("H", hr, 0);
                 }
             });
         }
+
+        // Start at
         l.addView(heading("Start at:"));
         int[] clockOpts = {4, 5, 6, 7, 8};
         for (final int hr : clockOpts) {
-            addButton(l, hr + " AM  (" + hr + ":00 to " + (hr + 1) + ":30)", new View.OnClickListener() {
+            addButton(l, hr + " AM", new View.OnClickListener() {
                 public void onClick(View v) {
-                    showText("Setting alarms...");
-                    startFromClock(hr, 0);
+                    fromUi("C", hr, 0);
                 }
             });
         }
+
+        // Custom time
         l.addView(heading("Start at a custom time:"));
         final EditText et = new EditText(this);
         et.setHint("e.g. 6:30, 6:30 pm or 18:30");
@@ -113,20 +199,30 @@ public class MainActivity extends Activity {
         et.setGravity(Gravity.CENTER);
         l.addView(et, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        addButton(l, "Set 10 alarms from this time", new View.OnClickListener() {
+        addButton(l, "Set alarms from this time", new View.OnClickListener() {
             public void onClick(View v) {
                 int[] hm = parseTime(et.getText().toString());
                 if (hm == null) {
-                    Toast.makeText(MainActivity.this, "Enter a valid time, e.g. 6:30 or 6:30 pm", Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, "Enter a valid time, e.g. 6:30 or 6:30 pm",
+                        Toast.LENGTH_LONG).show();
                     return;
                 }
-                showText("Setting alarms...");
-                startFromClock(hm[0], hm[1]);
+                fromUi("C", hm[0], hm[1]);
             }
         });
+
         ScrollView sv = new ScrollView(this);
         sv.addView(l);
         setContentView(sv);
+    }
+
+    private void fromUi(String mode, int a, int b) {
+        int count = COUNTS[countSp.getSelectedItemPosition()];
+        int gap = GAPS[gapSp.getSelectedItemPosition()];
+        String label = labelEt.getText().toString().trim();
+        if (label.isEmpty()) label = "Alarm";
+        showText("Setting alarms...");
+        launch(mode, a, b, count, gap, label);
     }
 
     // Accepts 6:30, 6.30, 630, 6:30 pm, 6pm, 18:30. No am/pm = 24-hour clock.
@@ -162,34 +258,38 @@ public class MainActivity extends Activity {
         return new int[]{hour, min};
     }
 
-    private void startFromHours(int hrs) {
-        run(System.currentTimeMillis() + hrs * 3600000L);
-    }
-
-    private void startFromClock(int hour, int minute) {
-        Calendar c = Calendar.getInstance();
-        c.set(Calendar.HOUR_OF_DAY, hour);
-        c.set(Calendar.MINUTE, minute);
-        c.set(Calendar.SECOND, 0);
-        c.set(Calendar.MILLISECOND, 0);
-        if (c.getTimeInMillis() <= System.currentTimeMillis()) {
-            c.add(Calendar.DAY_OF_YEAR, 1);
+    private void launch(String mode, int a, int b, int count, int gap, String label) {
+        sp.edit().putString("mode", mode).putInt("a", a).putInt("b", b)
+            .putInt("count", count).putInt("gap", gap).putString("label", label).apply();
+        long base;
+        if (mode.equals("H")) {
+            base = System.currentTimeMillis() + a * 3600000L;
+        } else {
+            Calendar c = Calendar.getInstance();
+            c.set(Calendar.HOUR_OF_DAY, a);
+            c.set(Calendar.MINUTE, b);
+            c.set(Calendar.SECOND, 0);
+            c.set(Calendar.MILLISECOND, 0);
+            if (c.getTimeInMillis() <= System.currentTimeMillis()) {
+                c.add(Calendar.DAY_OF_YEAR, 1);
+            }
+            base = c.getTimeInMillis();
         }
-        run(c.getTimeInMillis());
+        run(base, count, gap, label);
     }
 
-    private void run(final long base) {
+    private void run(final long base, final int count, final int gap, final String label) {
         long t = 0;
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < count; i++) {
             final int n = i;
             h.postDelayed(new Runnable() {
                 public void run() {
                     Calendar c = Calendar.getInstance();
-                    c.setTimeInMillis(base + n * 600000L);
+                    c.setTimeInMillis(base + n * gap * 60000L);
                     Intent in = new Intent(AlarmClock.ACTION_SET_ALARM)
                         .putExtra(AlarmClock.EXTRA_HOUR, c.get(Calendar.HOUR_OF_DAY))
                         .putExtra(AlarmClock.EXTRA_MINUTES, c.get(Calendar.MINUTE))
-                        .putExtra(AlarmClock.EXTRA_MESSAGE, "TenAlarm " + (n + 1))
+                        .putExtra(AlarmClock.EXTRA_MESSAGE, label + " " + (n + 1))
                         .putExtra(AlarmClock.EXTRA_SKIP_UI, true);
                     try { startActivity(in); } catch (Exception e) {
                         Toast.makeText(MainActivity.this, "Could not set alarm", Toast.LENGTH_SHORT).show();
@@ -200,7 +300,7 @@ public class MainActivity extends Activity {
         }
         h.postDelayed(new Runnable() {
             public void run() {
-                Toast.makeText(MainActivity.this, "10 alarms set", Toast.LENGTH_SHORT).show();
+                Toast.makeText(MainActivity.this, count + " alarms set", Toast.LENGTH_SHORT).show();
                 finish();
             }
         }, t + 500L);
