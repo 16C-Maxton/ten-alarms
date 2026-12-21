@@ -3,48 +3,73 @@ package com.example.alarms;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.AlarmClock;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.ArrayAdapter;
-import android.widget.Button;
+import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.Calendar;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
-    private static final long STEP = 400L;
+    private static final int BG = 0xFF121212;
+    private static final int CHIP = 0xFF2A2A2A;
+    private static final int GREEN = 0xFF1ED760;
+    private static final int GRAY = 0xFFB3B3B3;
+    private static final int WHITE = 0xFFFFFFFF;
+    private static final int BLACK = 0xFF000000;
+    private static final int CARD = 0xFF1F1F1F;
+    private static final int[] TILE = {0xFF509BF5, 0xFFE8115B, 0xFF8D67AB, 0xFFF59B23,
+        0xFF148A08, 0xFF1E3264, 0xFFBA5D07, 0xFF477D95};
     private static final int[] COUNTS = {5, 10, 15};
     private static final int[] GAPS = {5, 10, 15};
+    private static final long STEP = 400L;
+    private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+    private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private SharedPreferences sp;
-    private EditText labelEt;
-    private Spinner countSp;
-    private Spinner gapSp;
+    private int tab = 0;      // 0 home, 1 custom, 2 setup
+    private int filter = 0;   // 0 all, 1 after, 2 at
+    private int count = 10;
+    private int gap = 10;
+    private String label = "Alarm";
+    private EditText customEt;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         sp = getSharedPreferences("cfg", MODE_PRIVATE);
+        count = sp.getInt("count", 10);
+        gap = sp.getInt("gap", 10);
+        label = sp.getString("label", "Alarm");
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
         int hrs = hoursFromIntent();
         if (hrs > 0) {
             showText("Setting alarms...");
-            launch("H", hrs, 0, sp.getInt("count", 10), sp.getInt("gap", 10),
-                sp.getString("label", "Alarm"));
+            launch("H", hrs, 0, count, gap, label);
         } else {
-            buildMenu();
+            render();
         }
     }
+
+    // ---------- helpers ----------
 
     private int hoursFromIntent() {
         Bundle e = getIntent().getExtras();
@@ -60,167 +85,430 @@ public class MainActivity extends Activity {
         return (int) (v * getResources().getDisplayMetrics().density);
     }
 
-    private LinearLayout root() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.setGravity(Gravity.CENTER_HORIZONTAL);
-        l.setPadding(dp(24), dp(32), dp(24), dp(32));
-        return l;
+    private GradientDrawable shape(int color, int radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radiusDp));
+        return g;
     }
 
-    private void showText(String s) {
-        LinearLayout l = root();
-        l.setGravity(Gravity.CENTER);
+    private TextView text(String s, int size, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
-        t.setTextSize(20);
-        t.setGravity(Gravity.CENTER);
-        l.addView(t);
-        setContentView(l);
-    }
-
-    private TextView heading(String s) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(20);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(16), 0, dp(8));
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(null, Typeface.BOLD);
         return t;
     }
 
-    private void addButton(LinearLayout l, String text, View.OnClickListener c) {
-        Button bt = new Button(this);
-        bt.setText(text);
-        bt.setOnClickListener(c);
-        l.addView(bt, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    private TextView heading(String s) {
+        TextView t = text(s, 24, WHITE, true);
+        t.setPadding(0, dp(24), 0, dp(12));
+        return t;
     }
 
-    private Spinner spinner(int[] vals, int current) {
-        String[] items = new String[vals.length];
-        int sel = 0;
-        for (int i = 0; i < vals.length; i++) {
-            items[i] = String.valueOf(vals[i]);
-            if (vals[i] == current) sel = i;
+    private TextView chip(String s, boolean sel, View.OnClickListener c) {
+        TextView t = text(s, 15, sel ? BLACK : WHITE, false);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(shape(sel ? GREEN : CHIP, 20));
+        t.setPadding(dp(18), dp(9), dp(18), dp(9));
+        t.setOnClickListener(c);
+        return t;
+    }
+
+    private LinearLayout.LayoutParams rightMargin(int w, int hgt) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, hgt);
+        lp.setMargins(0, 0, dp(8), 0);
+        return lp;
+    }
+
+    private EditText field(String hint, String value) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setHintTextColor(0xFF7F7F7F);
+        e.setTextColor(WHITE);
+        e.setText(value);
+        e.setTextSize(16);
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_CLASS_TEXT);
+        e.setBackground(shape(CHIP, 8));
+        e.setPadding(dp(16), dp(14), dp(16), dp(14));
+        return e;
+    }
+
+    private String fmtHM(int totalMin) {
+        int hh = totalMin / 60;
+        int mm = totalMin % 60;
+        return mm == 0 ? hh + "h" : hh + "h " + mm + "m";
+    }
+
+    private String fmtClock(int totalMin) {
+        int t = ((totalMin % 1440) + 1440) % 1440;
+        int hh = t / 60;
+        int mm = t % 60;
+        String ap = hh < 12 ? "AM" : "PM";
+        int h12 = hh % 12 == 0 ? 12 : hh % 12;
+        return String.format(Locale.US, "%d:%02d %s", h12, mm, ap);
+    }
+
+    private String cleanLabel(String s) {
+        String c = s.replace("|", " ").replace("\n", " ").trim();
+        return c.isEmpty() ? "Alarm" : c;
+    }
+
+    private String[] hist() {
+        String raw = sp.getString("hist", "");
+        if (raw.isEmpty()) return new String[0];
+        return raw.split("\n");
+    }
+
+    private void addHistory(String entry) {
+        StringBuilder nb = new StringBuilder(entry);
+        int kept = 1;
+        for (String x : hist()) {
+            if (x.equals(entry) || x.isEmpty()) continue;
+            if (kept >= 8) break;
+            nb.append("\n").append(x);
+            kept++;
         }
-        Spinner s = new Spinner(this);
-        ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items);
-        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        s.setAdapter(ad);
-        s.setSelection(sel);
-        return s;
+        sp.edit().putString("hist", nb.toString()).apply();
     }
 
-    private void addRow(LinearLayout l, String text, View v) {
+    // ---------- screens ----------
+
+    private void showText(String s) {
+        LinearLayout l = new LinearLayout(this);
+        l.setBackgroundColor(BG);
+        l.setGravity(Gravity.CENTER);
+        l.addView(text(s, 20, WHITE, true));
+        setContentView(l);
+    }
+
+    private void render() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(BG);
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(12), dp(16), dp(24));
+        body.addView(topBar());
+        if (tab == 0) buildHome(body);
+        else if (tab == 1) buildCustom(body);
+        else buildSetup(body);
+        sv.addView(body);
+        page.addView(sv, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        View mini = miniPlayer();
+        if (mini != null) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, WRAP);
+            lp.setMargins(dp(8), dp(4), dp(8), dp(4));
+            page.addView(mini, lp);
+        }
+        page.addView(navBar(), new LinearLayout.LayoutParams(MATCH, WRAP));
+        setContentView(page);
+    }
+
+    private View topBar() {
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(16);
-        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(v, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        l.addView(row, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        ImageView av = new ImageView(this);
+        av.setImageResource(R.drawable.ic_time);
+        av.setColorFilter(WHITE);
+        av.setBackground(shape(0xFFE8559A, 20));
+        av.setPadding(dp(9), dp(9), dp(9), dp(9));
+        row.addView(av, rightMargin(dp(40), dp(40)));
+
+        if (tab == 0) {
+            String[] names = {"All", "After", "At time"};
+            for (int i = 0; i < names.length; i++) {
+                final int idx = i;
+                row.addView(chip(names[i], filter == i, v -> { filter = idx; render(); }),
+                    rightMargin(WRAP, WRAP));
+            }
+        } else {
+            TextView t = text(tab == 1 ? "Custom time" : "Your setup", 22, WHITE, true);
+            t.setPadding(dp(8), 0, 0, 0);
+            row.addView(t);
+        }
+        hs.addView(row);
+        return hs;
     }
 
-    private String describe(String mode, int a, int b, int count, int gap) {
-        String when = mode.equals("H") ? a + " hours from tap"
-            : String.format(Locale.US, "%02d:%02d", a, b);
-        return count + " alarms, " + gap + " min apart, " + when;
+    private void buildHome(LinearLayout body) {
+        int[] afterOpts = {6, 7, 8};
+        int[] atOpts = {4, 5, 6, 7, 8};
+        int colorIdx = 0;
+
+        if (filter != 2) {
+            body.addView(heading("Start after"));
+            for (int hr : afterOpts) {
+                int total = hr * 60;
+                int end = total + (count - 1) * gap;
+                body.addView(row(hr + "h", TILE[colorIdx % TILE.length],
+                    hr + " hours from now",
+                    fmtHM(total) + " to " + fmtHM(end) + " \u00B7 " + count + " alarms",
+                    v -> fromUi("H", hr, 0)));
+                colorIdx++;
+            }
+        }
+
+        String[] hs = hist();
+        if (filter == 0 && hs.length > 0) {
+            body.addView(heading("Recents"));
+            HorizontalScrollView sc = new HorizontalScrollView(this);
+            sc.setHorizontalScrollBarEnabled(false);
+            LinearLayout rowL = new LinearLayout(this);
+            rowL.setOrientation(LinearLayout.HORIZONTAL);
+            int ci = 3;
+            for (String e : hs) {
+                String[] p = e.split("\\|", 6);
+                if (p.length < 6) continue;
+                final String mode = p[0];
+                final int a, bb, c, g;
+                try {
+                    a = Integer.parseInt(p[1]);
+                    bb = Integer.parseInt(p[2]);
+                    c = Integer.parseInt(p[3]);
+                    g = Integer.parseInt(p[4]);
+                } catch (Exception ex) {
+                    continue;
+                }
+                final String lab = p[5];
+                rowL.addView(recentCard(mode, a, bb, c, g, lab, TILE[ci % TILE.length]),
+                    rightMargin(dp(130), WRAP));
+                ci++;
+            }
+            sc.addView(rowL);
+            body.addView(sc);
+        }
+
+        if (filter != 1) {
+            body.addView(heading("Start at"));
+            for (int hr : atOpts) {
+                int total = hr * 60;
+                int end = total + (count - 1) * gap;
+                body.addView(row(hr + " AM", TILE[colorIdx % TILE.length],
+                    fmtClock(total),
+                    "to " + fmtClock(end) + " \u00B7 " + count + " alarms, " + gap + " min apart",
+                    v -> fromUi("C", hr, 0)));
+                colorIdx++;
+            }
+        }
     }
 
-    private void buildMenu() {
-        LinearLayout l = root();
+    private View row(String tileText, int color, String title, String sub, View.OnClickListener c) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(6), 0, dp(6));
+        r.setOnClickListener(c);
 
-        TextView title = new TextView(this);
-        title.setText("Alarm setup");
-        title.setTextSize(26);
-        title.setGravity(Gravity.CENTER);
-        l.addView(title);
+        TextView tile = text(tileText, 18, WHITE, true);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(shape(color, 6));
+        r.addView(tile, new LinearLayout.LayoutParams(dp(64), dp(64)));
 
-        // Repeat last
-        if (sp.contains("mode")) {
-            final String m = sp.getString("mode", "H");
-            final int a = sp.getInt("a", 7);
-            final int bb = sp.getInt("b", 0);
-            final int c = sp.getInt("count", 10);
-            final int g = sp.getInt("gap", 10);
-            final String lab = sp.getString("label", "Alarm");
-            addButton(l, "Repeat last\n" + describe(m, a, bb, c, g), new View.OnClickListener() {
-                public void onClick(View v) {
-                    showText("Setting alarms...");
-                    launch(m, a, bb, c, g, lab);
-                }
-            });
-        }
+        LinearLayout tx = new LinearLayout(this);
+        tx.setOrientation(LinearLayout.VERTICAL);
+        tx.setPadding(dp(16), 0, dp(8), 0);
+        TextView t1 = text(title, 18, WHITE, false);
+        t1.setSingleLine(true);
+        t1.setEllipsize(TextUtils.TruncateAt.END);
+        TextView t2 = text(sub, 14, GRAY, false);
+        t2.setSingleLine(true);
+        t2.setEllipsize(TextUtils.TruncateAt.END);
+        tx.addView(t1);
+        tx.addView(t2);
+        r.addView(tx, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        return r;
+    }
 
-        // Settings
-        l.addView(heading("Settings"));
-        labelEt = new EditText(this);
-        labelEt.setHint("Label, e.g. Wake up");
-        labelEt.setText(sp.getString("label", "Alarm"));
-        labelEt.setInputType(InputType.TYPE_CLASS_TEXT);
-        labelEt.setSingleLine(true);
-        addRow(l, "Label", labelEt);
-        countSp = spinner(COUNTS, sp.getInt("count", 10));
-        addRow(l, "How many alarms", countSp);
-        gapSp = spinner(GAPS, sp.getInt("gap", 10));
-        addRow(l, "Gap (minutes)", gapSp);
+    private View recentCard(final String mode, final int a, final int b, final int c,
+                            final int g, final String lab, int color) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setOnClickListener(v -> {
+            showText("Setting alarms...");
+            launch(mode, a, b, c, g, lab);
+        });
+        String tileText = mode.equals("H") ? a + "h" : fmtClock(a * 60 + b);
+        TextView tile = text(tileText, 22, WHITE, true);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(shape(color, 8));
+        card.addView(tile, new LinearLayout.LayoutParams(dp(130), dp(130)));
+        String title = mode.equals("H") ? a + " hours from now" : fmtClock(a * 60 + b);
+        TextView t1 = text(title, 14, WHITE, true);
+        t1.setSingleLine(true);
+        t1.setEllipsize(TextUtils.TruncateAt.END);
+        t1.setPadding(0, dp(8), 0, 0);
+        TextView t2 = text(c + " \u00D7 " + g + " min \u00B7 " + lab, 13, GRAY, false);
+        t2.setSingleLine(true);
+        t2.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView(t1);
+        card.addView(t2);
+        return card;
+    }
 
-        // Start after
-        l.addView(heading("Start after:"));
-        int[] hoursOpts = {6, 7, 8};
-        for (final int hr : hoursOpts) {
-            addButton(l, hr + " hours from now", new View.OnClickListener() {
-                public void onClick(View v) {
-                    fromUi("H", hr, 0);
-                }
-            });
-        }
+    private void buildCustom(LinearLayout body) {
+        body.addView(heading("Start at any time"));
+        customEt = field("e.g. 6:30, 6:30 pm or 18:30", "");
+        body.addView(customEt, new LinearLayout.LayoutParams(MATCH, WRAP));
 
-        // Start at
-        l.addView(heading("Start at:"));
-        int[] clockOpts = {4, 5, 6, 7, 8};
-        for (final int hr : clockOpts) {
-            addButton(l, hr + " AM", new View.OnClickListener() {
-                public void onClick(View v) {
-                    fromUi("C", hr, 0);
-                }
-            });
-        }
+        TextView btn = text("Set alarms", 18, BLACK, true);
+        btn.setGravity(Gravity.CENTER);
+        btn.setBackground(shape(GREEN, 28));
+        btn.setPadding(0, dp(16), 0, dp(16));
+        btn.setOnClickListener(v -> {
+            int[] hm = parseTime(customEt.getText().toString());
+            if (hm == null) {
+                Toast.makeText(MainActivity.this, "Enter a valid time, e.g. 6:30 or 6:30 pm",
+                    Toast.LENGTH_LONG).show();
+                return;
+            }
+            fromUi("C", hm[0], hm[1]);
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        lp.setMargins(0, dp(20), 0, dp(12));
+        body.addView(btn, lp);
 
-        // Custom time
-        l.addView(heading("Start at a custom time:"));
-        final EditText et = new EditText(this);
-        et.setHint("e.g. 6:30, 6:30 pm or 18:30");
-        et.setInputType(InputType.TYPE_CLASS_TEXT);
-        et.setSingleLine(true);
-        et.setGravity(Gravity.CENTER);
-        l.addView(et, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        addButton(l, "Set alarms from this time", new View.OnClickListener() {
-            public void onClick(View v) {
-                int[] hm = parseTime(et.getText().toString());
-                if (hm == null) {
-                    Toast.makeText(MainActivity.this, "Enter a valid time, e.g. 6:30 or 6:30 pm",
-                        Toast.LENGTH_LONG).show();
-                    return;
-                }
-                fromUi("C", hm[0], hm[1]);
+        body.addView(text("Uses your setup: " + count + " alarms, " + gap + " min apart.",
+            14, GRAY, false));
+    }
+
+    private void buildSetup(LinearLayout body) {
+        body.addView(heading("Label"));
+        EditText labelEt = field("Label, e.g. Wake up", label);
+        labelEt.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int st, int c, int a) { }
+            public void onTextChanged(CharSequence s, int st, int b, int c) { }
+            public void afterTextChanged(Editable s) {
+                label = s.toString();
+                sp.edit().putString("label", label).apply();
             }
         });
+        body.addView(labelEt, new LinearLayout.LayoutParams(MATCH, WRAP));
+        body.addView(text("Alarms are named like \"" + cleanLabel(label) + " 1\", \""
+            + cleanLabel(label) + " 2\" and so on.", 13, GRAY, false));
 
-        ScrollView sv = new ScrollView(this);
-        sv.addView(l);
-        setContentView(sv);
+        body.addView(heading("How many alarms"));
+        LinearLayout r1 = new LinearLayout(this);
+        r1.setOrientation(LinearLayout.HORIZONTAL);
+        for (int v : COUNTS) {
+            r1.addView(chip(String.valueOf(v), count == v, x -> {
+                count = v;
+                sp.edit().putInt("count", v).apply();
+                render();
+            }), rightMargin(WRAP, WRAP));
+        }
+        body.addView(r1);
+
+        body.addView(heading("Gap between alarms (minutes)"));
+        LinearLayout r2 = new LinearLayout(this);
+        r2.setOrientation(LinearLayout.HORIZONTAL);
+        for (int v : GAPS) {
+            r2.addView(chip(String.valueOf(v), gap == v, x -> {
+                gap = v;
+                sp.edit().putInt("gap", v).apply();
+                render();
+            }), rightMargin(WRAP, WRAP));
+        }
+        body.addView(r2);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setBackground(shape(CARD, 8));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.addView(text("The first alarm rings at your start time and the last one "
+            + ((count - 1) * gap) + " minutes later.", 14, GRAY, false));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        lp.setMargins(0, dp(24), 0, 0);
+        body.addView(card, lp);
     }
 
+    private View miniPlayer() {
+        String[] hs = hist();
+        if (hs.length == 0) return null;
+        String[] p = hs[0].split("\\|", 6);
+        if (p.length < 6) return null;
+        final String mode = p[0];
+        final int a, bb, c, g;
+        try {
+            a = Integer.parseInt(p[1]);
+            bb = Integer.parseInt(p[2]);
+            c = Integer.parseInt(p[3]);
+            g = Integer.parseInt(p[4]);
+        } catch (Exception ex) {
+            return null;
+        }
+        final String lab = p[5];
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(shape(0xFF6B2737, 8));
+        bar.setPadding(dp(8), dp(8), dp(12), dp(8));
+        bar.setOnClickListener(v -> {
+            showText("Setting alarms...");
+            launch(mode, a, bb, c, g, lab);
+        });
+
+        TextView tile = text(mode.equals("H") ? a + "h" : "" + a, 14, WHITE, true);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(shape(TILE[1], 4));
+        bar.addView(tile, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        LinearLayout tx = new LinearLayout(this);
+        tx.setOrientation(LinearLayout.VERTICAL);
+        tx.setPadding(dp(12), 0, dp(8), 0);
+        TextView t1 = text("Repeat last", 15, WHITE, true);
+        String when = mode.equals("H") ? a + " hours from now" : fmtClock(a * 60 + bb);
+        TextView t2 = text(when + " \u00B7 " + c + " \u00D7 " + g + " min", 13, 0xFFE0C0C6, false);
+        t2.setSingleLine(true);
+        t2.setEllipsize(TextUtils.TruncateAt.END);
+        tx.addView(t1);
+        tx.addView(t2);
+        bar.addView(tx, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        ImageView play = new ImageView(this);
+        play.setImageResource(R.drawable.ic_play);
+        play.setColorFilter(WHITE);
+        bar.addView(play, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        return bar;
+    }
+
+    private View navBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackgroundColor(BG);
+        bar.setPadding(0, dp(8), 0, dp(8));
+        String[] names = {"Home", "Custom", "Setup"};
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_time, R.drawable.ic_tune};
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER_HORIZONTAL);
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(icons[i]);
+            iv.setColorFilter(tab == i ? WHITE : GRAY);
+            item.addView(iv, new LinearLayout.LayoutParams(dp(26), dp(26)));
+            TextView tv = text(names[i], 11, tab == i ? WHITE : GRAY, false);
+            tv.setGravity(Gravity.CENTER);
+            item.addView(tv);
+            item.setOnClickListener(v -> { tab = idx; render(); });
+            bar.addView(item, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        }
+        return bar;
+    }
+
+    // ---------- alarms ----------
+
     private void fromUi(String mode, int a, int b) {
-        int count = COUNTS[countSp.getSelectedItemPosition()];
-        int gap = GAPS[gapSp.getSelectedItemPosition()];
-        String label = labelEt.getText().toString().trim();
-        if (label.isEmpty()) label = "Alarm";
         showText("Setting alarms...");
         launch(mode, a, b, count, gap, label);
     }
@@ -258,9 +546,9 @@ public class MainActivity extends Activity {
         return new int[]{hour, min};
     }
 
-    private void launch(String mode, int a, int b, int count, int gap, String label) {
-        sp.edit().putString("mode", mode).putInt("a", a).putInt("b", b)
-            .putInt("count", count).putInt("gap", gap).putString("label", label).apply();
+    private void launch(String mode, int a, int b, int cnt, int gp, String rawLabel) {
+        String lab = cleanLabel(rawLabel);
+        addHistory(mode + "|" + a + "|" + b + "|" + cnt + "|" + gp + "|" + lab);
         long base;
         if (mode.equals("H")) {
             base = System.currentTimeMillis() + a * 3600000L;
@@ -275,21 +563,21 @@ public class MainActivity extends Activity {
             }
             base = c.getTimeInMillis();
         }
-        run(base, count, gap, label);
+        run(base, cnt, gp, lab);
     }
 
-    private void run(final long base, final int count, final int gap, final String label) {
+    private void run(final long base, final int cnt, final int gp, final String lab) {
         long t = 0;
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < cnt; i++) {
             final int n = i;
             h.postDelayed(new Runnable() {
                 public void run() {
                     Calendar c = Calendar.getInstance();
-                    c.setTimeInMillis(base + n * gap * 60000L);
+                    c.setTimeInMillis(base + n * gp * 60000L);
                     Intent in = new Intent(AlarmClock.ACTION_SET_ALARM)
                         .putExtra(AlarmClock.EXTRA_HOUR, c.get(Calendar.HOUR_OF_DAY))
                         .putExtra(AlarmClock.EXTRA_MINUTES, c.get(Calendar.MINUTE))
-                        .putExtra(AlarmClock.EXTRA_MESSAGE, label + " " + (n + 1))
+                        .putExtra(AlarmClock.EXTRA_MESSAGE, lab + " " + (n + 1))
                         .putExtra(AlarmClock.EXTRA_SKIP_UI, true);
                     try { startActivity(in); } catch (Exception e) {
                         Toast.makeText(MainActivity.this, "Could not set alarm", Toast.LENGTH_SHORT).show();
@@ -300,7 +588,7 @@ public class MainActivity extends Activity {
         }
         h.postDelayed(new Runnable() {
             public void run() {
-                Toast.makeText(MainActivity.this, count + " alarms set", Toast.LENGTH_SHORT).show();
+                Toast.makeText(MainActivity.this, cnt + " alarms set", Toast.LENGTH_SHORT).show();
                 finish();
             }
         }, t + 500L);
