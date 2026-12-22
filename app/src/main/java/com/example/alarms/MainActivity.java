@@ -1,10 +1,12 @@
 package com.example.alarms;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -546,7 +548,20 @@ public class MainActivity extends Activity {
         return new int[]{hour, min};
     }
 
+    private void raiseAlarmVolume() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM);
+            if (am.getStreamVolume(AudioManager.STREAM_ALARM) < max) {
+                am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0);
+            }
+        } catch (Exception e) {
+            // ignore: alarms are still set
+        }
+    }
+
     private void launch(String mode, int a, int b, int cnt, int gp, String rawLabel) {
+        raiseAlarmVolume();
         String lab = cleanLabel(rawLabel);
         addHistory(mode + "|" + a + "|" + b + "|" + cnt + "|" + gp + "|" + lab);
         long base;
