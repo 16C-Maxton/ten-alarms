@@ -919,7 +919,7 @@ public class MainActivity extends Activity {
         h.postDelayed(new Runnable() {
             public void run() {
                 Toast.makeText(MainActivity.this, cnt + " alarms set", Toast.LENGTH_SHORT).show();
-                finish();
+                finishAndRemoveTask();
             }
         }, t + 500L);
     }
